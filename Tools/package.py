@@ -177,7 +177,7 @@ def main():
         git(repo, "init", "-q", "-b", "main", "--template=")
         git(repo, "config", "core.logAllRefUpdates", "false")
         git(repo, "fetch", "-q", "--no-write-fetch-head", "--no-tags", "--update-head-ok", str(ROOT), "refs/heads/main:refs/heads/main")
-        git(repo, "read-tree", "-u", "HEAD")
+        git(repo, "read-tree", "-m", "-u", "HEAD")
         git(repo, "config", "core.logAllRefUpdates", "true")
         if (ROOT / KEY).is_file():
             require(not (ROOT / KEY).is_symlink(), "Проверьте расположение Access.bin")
