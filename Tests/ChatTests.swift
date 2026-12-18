@@ -132,6 +132,17 @@ final class ChatTests: XCTestCase {
 }
 
 final class ProtocolTests: XCTestCase {
+    func testAnswerPresentation() {
+        let source = "1. **Небо**\n2. Свет\n\nИтог"
+        let finished = AnswerText.display(source, streaming: false)
+        XCTAssertEqual(String(finished.characters), "1. Небо\n2. Свет\n\nИтог")
+        XCTAssertTrue(finished.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
+        XCTAssertEqual(String(AnswerText.display(source, streaming: true).characters), source)
+        for text in ["```swift\nlet a = 2 * 3\n```", "[сайт](https://example.org)"] {
+            XCTAssertEqual(String(AnswerText.display(text, streaming: false).characters), text)
+        }
+    }
+
     func testEvents() throws {
         XCTAssertEqual(try Event.parse(": keepalive"), .skip)
         XCTAssertEqual(try Event.parse(#"data: {"choices":[{"delta":{"role":"assistant"}}]}"#), .skip)

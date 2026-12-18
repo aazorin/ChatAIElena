@@ -55,6 +55,19 @@ struct Transcript: View {
     }
 }
 
+enum AnswerText {
+    static func display(_ source: String, streaming: Bool) -> AttributedString {
+        // Avoid reparsing every token or flattening multiline code and link destinations.
+        guard !streaming, !source.contains("```"), !source.contains("]("),
+              let formatted = try? AttributedString(
+                markdown: source,
+                options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+              ), !formatted.runs.contains(where: { $0.link != nil || $0.imageURL != nil })
+        else { return AttributedString(source) }
+        return formatted
+    }
+}
+
 private struct TurnView: View {
     let turn: Turn
     let isLast: Bool
@@ -79,7 +92,7 @@ private struct TurnView: View {
                 }
             }
             if !turn.answer.isEmpty {
-                Text(turn.answer)
+                Text(AnswerText.display(turn.answer, streaming: turn.status == "pending"))
                     .lineSpacing(4)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
