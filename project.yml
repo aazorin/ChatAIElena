@@ -1,0 +1,41 @@
+name: ChatAIElena
+options:
+  deploymentTarget:
+    iOS: "18.0"
+  developmentLanguage: ru
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    GENERATE_INFOPLIST_FILE: YES
+    CODE_SIGN_STYLE: Automatic
+targets:
+  ChatAIElena:
+    type: application
+    platform: iOS
+    sources: [App]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.test.ChatAIElena
+        INFOPLIST_KEY_CFBundleDisplayName: "Элена"
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        SUPPORTS_MACCATALYST: NO
+  ChatTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: ChatAIElena
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.test.ChatAIElena.tests
+schemes:
+  ChatAIElena:
+    build:
+      targets:
+        ChatAIElena: all
+    test:
+      targets: [ChatTests]
