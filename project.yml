@@ -18,6 +18,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.test.ChatAIElena
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1"
         INFOPLIST_KEY_CFBundleDisplayName: "Элена"
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
@@ -33,10 +34,20 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.test.ChatAIElena.tests
+  ChatUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: ChatAIElena
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.test.ChatAIElena.ui
+        TEST_TARGET_NAME: ChatAIElena
 schemes:
   ChatAIElena:
     build:
       targets:
         ChatAIElena: all
     test:
-      targets: [ChatTests]
+      targets: [ChatTests, ChatUITests]
