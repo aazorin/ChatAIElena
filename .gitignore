@@ -1,0 +1,16 @@
+.DS_Store
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+*.xcuserstate
+DerivedData/
+.build/
+build/
+*.xcresult/
+*.log
+.env*
+*.zip
+/ai-logs/
+/Private/
+/Delivery/
+/App/Access.bin
