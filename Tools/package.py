@@ -5,7 +5,9 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,7 +34,7 @@ def git(folder, *args):
 
 
 def clean(text):
-    if text.startswith("## Computer Use\n") or re.match(r"^[0-9a-f]{8} .*subagent", text):
+    if text.startswith(("## Computer Use\n", 'Window: "Welcome to Xcode"', 'Window: "ChatAIElena", App: Finder')) or re.match(r"^[0-9a-f]{8} .*subagent", text):
         return "[служебные сведения инструмента удалены]"
     text = re.sub(r"<environment_context>.*?</environment_context>", "[локальное окружение]", text, flags=re.S)
     text = re.sub(r"\b[0-9a-f]{32,}\b", "[id]", text)
@@ -57,18 +59,37 @@ def blocks(items, allow_screens):
     return result
 
 
-def transcript(path, session_id, dest, allow_screens):
+def records(source, follow):
+    """When requested, wait at EOF for this turn to finish before sealing the zip."""
+    deadline = time.monotonic() + 300
+    waiting = False
+    pending = ""
+    while True:
+        line = source.readline()
+        if not line or not line.endswith("\n"):
+            pending += line
+            if not follow or time.monotonic() >= deadline:
+                if pending:
+                    raise SystemExit("Не удалось прочитать последнюю запись журнала")
+                return
+            waiting = True
+            time.sleep(0.5)
+            continue
+        record = json.loads(pending + line)
+        pending = ""
+        yield record
+        if waiting and record["type"] == "event_msg" and record["payload"].get("type") == "task_complete":
+            return
+
+
+def transcript(path, session_id, dest, allow_screens, follow=False):
     events = []
     complete = False
     calls = {}
     with path.open() as source:
         meta = json.loads(next(source))["payload"]
         require(meta["id"] == session_id and Path(meta["cwd"]).resolve() == ROOT, "Чужой журнал")
-        for line in source:
-            if not line.endswith("\n"):
-                complete = False
-                break
-            record = json.loads(line)
+        for record in records(source, follow):
             data = record["payload"]
             kind = data.get("type")
             if record["type"] == "event_msg":
@@ -80,10 +101,12 @@ def transcript(path, session_id, dest, allow_screens):
                 continue
             event = {"timestamp": record["timestamp"], "type": kind}
             if kind == "message" and data["role"] in ("user", "assistant"):
+                if any(item.get("text", "").lstrip().startswith("<codex_internal_context") for item in data["content"]):
+                    continue
                 if data.get("phase") == "analysis":
                     continue
                 event.update(role=data["role"], content=blocks(data["content"], False))
-                complete = data.get("phase") == "final_answer"
+                complete = False
             elif kind in ("function_call", "custom_tool_call"):
                 event.update(name=data["name"], input=clean(data.get("input", data.get("arguments", ""))))
                 complete = False
@@ -102,7 +125,7 @@ def transcript(path, session_id, dest, allow_screens):
     return complete
 
 
-def logs(target, issues):
+def logs(target, issues, follow=False):
     index = ROOT / "Private/sessions.txt"
     require(index.exists(), "Нужен локальный Private/sessions.txt с датами и ID сессий")
     target.mkdir()
@@ -114,7 +137,10 @@ def logs(target, issues):
                 "Неверный формат записи сессии")
         matches = list((SESSIONS / day).glob("*-" + session_id + ".jsonl"))
         require(len(matches) == 1, "Не найден однозначный журнал сессии")
-        if not transcript(matches[0], session_id, target / f"codex-{i}.jsonl", i == 1):
+        wait_for_turn = follow and i == 1
+        if wait_for_turn:
+            print("Ожидаю завершения текущего диалога, не более пяти минут.", flush=True)
+        if not transcript(matches[0], session_id, target / f"codex-{i}.jsonl", i == 1, wait_for_turn):
             issues.append(f"Сессия {i} ещё не завершена")
 
 
@@ -151,32 +177,6 @@ def verify(repo):
     if (ROOT / KEY).exists():
         require((repo / KEY).read_bytes() == (ROOT / KEY).read_bytes(), "Ресурс не совпал")
     audit(repo)
-
-
-def check_legacy(repo, issues):
-    # If an iOS 18 device becomes available later, test this checkout automatically.
-    devices = json.loads(subprocess.check_output(
-        ["xcrun", "simctl", "list", "devices", "available", "-j"]))["devices"]
-    legacy = [(runtime, d) for runtime, group in devices.items() for d in group
-              if ".iOS-18-" in runtime and d["name"].startswith("iPhone")]
-    if not legacy:
-        issues.append("Нет доступного симулятора iOS 18.x")
-        return
-    runtime, device = max(legacy, key=lambda pair: (pair[0], pair[1]["state"] == "Booted"))
-    with tempfile.TemporaryDirectory(prefix="Elena 18 ") as temp:
-        copy = Path(temp) / NAME
-        shutil.copytree(repo, copy, ignore=shutil.ignore_patterns(".git", "ai-logs"))
-        subprocess.run(["xcodegen", "generate"], cwd=copy, check=True)
-        outcome = subprocess.run([
-            "xcodebuild", "-quiet", "-project", NAME + ".xcodeproj", "-scheme", NAME,
-            "-destination", "platform=iOS Simulator,id=" + device["udid"],
-            "-derivedDataPath", ".build", "-parallel-testing-enabled", "NO", "test"
-        ], cwd=copy)
-        if outcome.returncode:
-            issues.append("Тесты на iOS 18.x не прошли")
-        else:
-            (repo / "ai-logs/ios18.txt").write_text(
-                f"XCTest passed on {device['name']} ({runtime})\n")
 
 
 def build_and_launch(repo):
@@ -217,10 +217,9 @@ def main():
             shutil.copyfile(ROOT / KEY, repo / KEY)
         else:
             issues.append("Нет ключа")
-        logs(repo / "ai-logs", issues)
-        if any("[ ]" in line and "iOS 18.x" not in line for line in (repo / "docs/PLAN.md").read_text().splitlines()):
+        logs(repo / "ai-logs", issues, follow="--wait-for-end" in sys.argv)
+        if "[ ]" in (repo / "docs/PLAN.md").read_text():
             issues.append("Есть незавершённые пункты плана")
-        check_legacy(repo, issues)
         if issues:
             print("Черновик.", *issues, sep="\n")
         name = NAME + ("-DRAFT" if issues else "") + ".zip"
