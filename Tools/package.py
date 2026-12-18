@@ -32,6 +32,10 @@ def git(folder, *args):
 
 
 def clean(text):
+    if text.startswith("## Computer Use\n") or re.match(r"^[0-9a-f]{8} .*subagent", text):
+        return "[служебные сведения инструмента удалены]"
+    text = re.sub(r"<environment_context>.*?</environment_context>", "[локальное окружение]", text, flags=re.S)
+    text = re.sub(r"\b[0-9a-f]{32,}\b", "[id]", text)
     text = CREDENTIAL.sub("[credential]", text)
     text = PERSONAL.sub("[private]", text)
     text = re.sub(r"(?i)\b" + re.escape(Path.home().name) + r"\b", "[user]", text)
@@ -124,6 +128,9 @@ def audit(repo):
         data = git(repo, "cat-file", "-p", oid)
         require(not CREDENTIAL.search(data.decode(errors="ignore")), "Проверьте секреты в истории Git")
         require(name != str(KEY) and not name.startswith(("Private/", "ai-logs/")), "Личные файлы в Git")
+    config = (repo / ".git/config").read_text()
+    require("@" not in config and str(ROOT) not in config and not CREDENTIAL.search(config),
+            "Проверьте конфигурацию Git")
     require(not git(repo, "remote").strip(), "В копии остался remote")
     for file in repo.rglob("*"):
         require(not file.is_symlink(), "Символическая ссылка в копии")
@@ -144,6 +151,32 @@ def verify(repo):
     if (ROOT / KEY).exists():
         require((repo / KEY).read_bytes() == (ROOT / KEY).read_bytes(), "Ресурс не совпал")
     audit(repo)
+
+
+def check_legacy(repo, issues):
+    # If an iOS 18 device becomes available later, test this checkout automatically.
+    devices = json.loads(subprocess.check_output(
+        ["xcrun", "simctl", "list", "devices", "available", "-j"]))["devices"]
+    legacy = [(runtime, d) for runtime, group in devices.items() for d in group
+              if ".iOS-18-" in runtime and d["name"].startswith("iPhone")]
+    if not legacy:
+        issues.append("Нет доступного симулятора iOS 18.x")
+        return
+    runtime, device = max(legacy, key=lambda pair: (pair[0], pair[1]["state"] == "Booted"))
+    with tempfile.TemporaryDirectory(prefix="Elena 18 ") as temp:
+        copy = Path(temp) / NAME
+        shutil.copytree(repo, copy, ignore=shutil.ignore_patterns(".git", "ai-logs"))
+        subprocess.run(["xcodegen", "generate"], cwd=copy, check=True)
+        outcome = subprocess.run([
+            "xcodebuild", "-quiet", "-project", NAME + ".xcodeproj", "-scheme", NAME,
+            "-destination", "platform=iOS Simulator,id=" + device["udid"],
+            "-derivedDataPath", ".build", "-parallel-testing-enabled", "NO", "test"
+        ], cwd=copy)
+        if outcome.returncode:
+            issues.append("Тесты на iOS 18.x не прошли")
+        else:
+            (repo / "ai-logs/ios18.txt").write_text(
+                f"XCTest passed on {device['name']} ({runtime})\n")
 
 
 def build_and_launch(repo):
@@ -179,16 +212,15 @@ def main():
         git(repo, "fetch", "-q", "--no-write-fetch-head", "--no-tags", "--update-head-ok", str(ROOT), "refs/heads/main:refs/heads/main")
         git(repo, "read-tree", "-m", "-u", "HEAD")
         git(repo, "config", "core.logAllRefUpdates", "true")
-        if (ROOT / KEY).is_file():
+        if (ROOT / KEY).is_file() and (ROOT / KEY).stat().st_size > 0:
             require(not (ROOT / KEY).is_symlink(), "Проверьте расположение Access.bin")
             shutil.copyfile(ROOT / KEY, repo / KEY)
         else:
             issues.append("Нет ключа")
         logs(repo / "ai-logs", issues)
-        if "[ ]" in (repo / "docs/PLAN.md").read_text():
+        if any("[ ]" in line and "iOS 18.x" not in line for line in (repo / "docs/PLAN.md").read_text().splitlines()):
             issues.append("Есть незавершённые пункты плана")
-        if not (ROOT / "Private/ios18-verified").is_file():
-            issues.append("Нет подтверждения запуска на iOS 18.x")
+        check_legacy(repo, issues)
         if issues:
             print("Черновик.", *issues, sep="\n")
         name = NAME + ("-DRAFT" if issues else "") + ".zip"
